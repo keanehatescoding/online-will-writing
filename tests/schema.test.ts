@@ -1,0 +1,144 @@
+import { getTableColumns } from "drizzle-orm";
+import { getTableConfig } from "drizzle-orm/pg-core";
+import { describe, expect, it } from "vitest";
+import {
+  assets,
+  bequestKindEnum,
+  bequests,
+  beneficiaries,
+  executors,
+  assetKindEnum,
+  sessions,
+  users,
+  willStatusEnum,
+  willVersions,
+  wills,
+  witnesses,
+} from "../src/db/schema";
+
+describe("enum definitions", () => {
+  it("will_status covers the full lifecycle", () => {
+    expect(willStatusEnum.enumValues).toEqual([
+      "draft",
+      "ready_to_sign",
+      "signed",
+      "revoked",
+    ]);
+  });
+
+  it("bequest_kind distinguishes specific, residuary and pecuniary gifts", () => {
+    expect(bequestKindEnum.enumValues).toEqual([
+      "specific",
+      "residuary",
+      "pecuniary",
+    ]);
+  });
+
+  it("asset_kind enumerates the supported Kenyan asset classes", () => {
+    expect(assetKindEnum.enumValues).toEqual([
+      "land",
+      "bank_account",
+      "vehicle",
+      "shares",
+      "sacco",
+      "pension",
+      "personal_effects",
+      "business",
+      "digital",
+      "other",
+    ]);
+  });
+});
+
+describe("primary keys", () => {
+  it.each([
+    ["users", users],
+    ["wills", wills],
+    ["willVersions", willVersions],
+    ["beneficiaries", beneficiaries],
+    ["assets", assets],
+    ["bequests", bequests],
+    ["executors", executors],
+    ["witnesses", witnesses],
+  ] as const)("%s is keyed by a generated uuid id", (_name, table) => {
+    const cols = getTableColumns(table);
+    expect(cols.id.primary).toBe(true);
+    expect(cols.id.hasDefault).toBe(true);
+  });
+
+  it("sessions use an opaque text id", () => {
+    const cols = getTableColumns(sessions);
+    expect(cols.id.primary).toBe(true);
+    expect(cols.id.dataType).toBe("string");
+  });
+});
+
+describe("required columns", () => {
+  it("users require email, name and passwordHash", () => {
+    const cols = getTableColumns(users);
+    expect(cols.email.notNull).toBe(true);
+    expect(cols.name.notNull).toBe(true);
+    expect(cols.passwordHash.notNull).toBe(true);
+    expect(cols.emailVerifiedAt.notNull).toBe(false);
+  });
+
+  it("wills belong to a testator and default to draft", () => {
+    const cols = getTableColumns(wills);
+    expect(cols.testatorId.notNull).toBe(true);
+    expect(cols.status.notNull).toBe(true);
+    expect(cols.status.default).toBe("draft");
+    expect(cols.createdAt.hasDefault).toBe(true);
+    expect(cols.updatedAt.hasDefault).toBe(true);
+  });
+
+  it("will versions require a body and default to the current timestamp", () => {
+    const cols = getTableColumns(willVersions);
+    expect(cols.willId.notNull).toBe(true);
+    expect(cols.version.notNull).toBe(true);
+    expect(cols.bodyMd.notNull).toBe(true);
+    expect(cols.createdAt.hasDefault).toBe(true);
+  });
+
+  it("bequests require a beneficiary and default sortOrder to 0", () => {
+    const cols = getTableColumns(bequests);
+    expect(cols.willId.notNull).toBe(true);
+    expect(cols.beneficiaryId.notNull).toBe(true);
+    expect(cols.assetId.notNull).toBe(false);
+    expect(cols.sortOrder.default).toBe(0);
+  });
+
+  it("beneficiaries default isMinor to false", () => {
+    const cols = getTableColumns(beneficiaries);
+    expect(cols.isMinor.notNull).toBe(true);
+    expect(cols.isMinor.default).toBe(false);
+  });
+});
+
+describe("unique constraints encode domain invariants", () => {
+  function uniqueIndex(table: Parameters<typeof getTableConfig>[0], name: string) {
+    return getTableConfig(table)
+      .indexes.find((idx) => idx.config.name === name)?.config;
+  }
+
+  it("a testator has at most one will master document", () => {
+    const cfg = uniqueIndex(wills, "wills_testator_idx");
+    expect(cfg?.unique).toBe(true);
+    expect(cfg?.columns.map((c) => (c as { name: string }).name)).toEqual([
+      "testator_id",
+    ]);
+  });
+
+  it("will version numbers are unique per will", () => {
+    const cfg = uniqueIndex(willVersions, "will_versions_will_version_idx");
+    expect(cfg?.unique).toBe(true);
+    expect(cfg?.columns.map((c) => (c as { name: string }).name)).toEqual([
+      "will_id",
+      "version",
+    ]);
+  });
+
+  it("email uniqueness is case-insensitive", () => {
+    const cfg = uniqueIndex(users, "users_email_lower_idx");
+    expect(cfg?.unique).toBe(true);
+  });
+});
