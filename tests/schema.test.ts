@@ -16,6 +16,19 @@ import {
   witnesses,
 } from "../src/db/schema";
 
+type SqlChunk = { value?: unknown; name?: string; queryChunks?: SqlChunk[] };
+
+function sqlText(value: unknown): string {
+  const chunks = (value as SqlChunk | undefined)?.queryChunks ?? [];
+  return chunks
+    .map((chunk) => {
+      if (Array.isArray(chunk.value)) return chunk.value.join("");
+      if (typeof chunk.value === "string") return chunk.value;
+      return "";
+    })
+    .join("");
+}
+
 describe("enum definitions", () => {
   it("will_status covers the full lifecycle", () => {
     expect(willStatusEnum.enumValues).toEqual([
@@ -64,6 +77,8 @@ describe("primary keys", () => {
     const cols = getTableColumns(table);
     expect(cols.id.primary).toBe(true);
     expect(cols.id.hasDefault).toBe(true);
+    expect(cols.id.getSQLType()).toBe("uuid");
+    expect(sqlText(cols.id.default)).toContain("gen_random_uuid()");
   });
 
   it("sessions use an opaque text id", () => {
@@ -140,5 +155,11 @@ describe("unique constraints encode domain invariants", () => {
   it("email uniqueness is case-insensitive", () => {
     const cfg = uniqueIndex(users, "users_email_lower_idx");
     expect(cfg?.unique).toBe(true);
+    const expr = cfg?.columns[0] as SqlChunk | undefined;
+    expect(sqlText(expr)).toContain("lower(");
+    const referencesEmail = (expr?.queryChunks ?? []).some(
+      (chunk) => chunk.name === "email",
+    );
+    expect(referencesEmail).toBe(true);
   });
 });
