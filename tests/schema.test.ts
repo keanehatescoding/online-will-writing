@@ -155,6 +155,7 @@ describe("unique constraints encode domain invariants", () => {
   it("email uniqueness is case-insensitive", () => {
     const cfg = uniqueIndex(users, "users_email_lower_idx");
     expect(cfg?.unique).toBe(true);
+    expect(cfg?.columns).toHaveLength(1);
     const expr = cfg?.columns[0] as SqlChunk | undefined;
     expect(sqlText(expr)).toContain("lower(");
     const referencesEmail = (expr?.queryChunks ?? []).some(
