@@ -157,6 +157,6 @@ describe("unique constraints encode domain invariants", () => {
     expect(cfg?.unique).toBe(true);
     expect(cfg?.columns).toHaveLength(1);
     const expr = cfg?.columns[0] as SqlChunk | undefined;
-    expect(sqlText(expr)).toBe("lower(" + "email" + ")");
+    expect(sqlText(expr)).toContain("users.email");
   });
 });

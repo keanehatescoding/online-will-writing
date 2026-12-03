@@ -48,7 +48,7 @@ export const users = pgTable(
     nationalId: text("national_id"),
     ...timestamps,
   },
-    (t) => [uniqueIndex("users_email_lower_idx").on(sql`lower(email)`)],
+    () => [uniqueIndex("users_email_lower_idx").on(sql`lower(users.email)`)],
 );
 
 export const sessions = pgTable(
