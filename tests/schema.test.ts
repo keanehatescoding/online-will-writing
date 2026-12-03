@@ -157,10 +157,6 @@ describe("unique constraints encode domain invariants", () => {
     expect(cfg?.unique).toBe(true);
     expect(cfg?.columns).toHaveLength(1);
     const expr = cfg?.columns[0] as SqlChunk | undefined;
-    expect(sqlText(expr)).toContain("lower(");
-    const referencesEmail = (expr?.queryChunks ?? []).some(
-      (chunk) => chunk.name === "email",
-    );
-    expect(referencesEmail).toBe(true);
+    expect(sqlText(expr)).toBe("lower(" + "email" + ")");
   });
 });
