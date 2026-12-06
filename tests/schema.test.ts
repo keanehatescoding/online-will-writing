@@ -16,7 +16,12 @@ import {
   witnesses,
 } from "../src/db/schema";
 
-type SqlChunk = { value?: unknown; name?: string; queryChunks?: SqlChunk[] };
+type SqlChunk = {
+  value?: unknown;
+  name?: string;
+  queryChunks?: SqlChunk[];
+  table?: Record<symbol, unknown>;
+};
 
 function sqlText(value: unknown): string {
   const chunks = (value as SqlChunk | undefined)?.queryChunks ?? [];
@@ -24,6 +29,12 @@ function sqlText(value: unknown): string {
     .map((chunk) => {
       if (Array.isArray(chunk.value)) return chunk.value.join("");
       if (typeof chunk.value === "string") return chunk.value;
+      // Interpolated columns are separate chunks: render them as table.column
+      // so the assertion checks the real column reference, not a raw string.
+      if (chunk.table && typeof chunk.name === "string") {
+        const tableName = chunk.table[Symbol.for("drizzle:Name")];
+        return `${String(tableName)}.${chunk.name}`;
+      }
       return "";
     })
     .join("");
@@ -158,5 +169,14 @@ describe("unique constraints encode domain invariants", () => {
     expect(cfg?.columns).toHaveLength(1);
     const expr = cfg?.columns[0] as SqlChunk | undefined;
     expect(sqlText(expr).replace(/\s+/g, "")).toBe("lower(users.email)");
+    // A hardcoded "users.email" string renders the same but drizzle-kit would
+    // emit a different index expression than the checked-in migration.
+    expect(
+      expr?.queryChunks?.some(
+        (chunk) =>
+          chunk.name === "email" &&
+          chunk.table?.[Symbol.for("drizzle:Name")] === "users",
+      ),
+    ).toBe(true);
   });
 });
