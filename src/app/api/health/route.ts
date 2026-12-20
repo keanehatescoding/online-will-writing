@@ -22,13 +22,15 @@ function withDeadline<T>(promise: Promise<T>): Promise<T> {
 
 export async function GET() {
   let client: PoolClient | undefined;
+  let discard = true;
   try {
     client = await pool.connect();
     // connectionTimeoutMillis covers connection setup; the statement timeout
-    // covers execution on this checked-out session. Neither leaks because the
-    // client is discarded in finally.
+    // covers execution on this checked-out session. Discard the client on the
+    // error path in case a timed-out query is still in flight on the server.
     await withDeadline(client.query("SET statement_timeout = 5000"));
     await withDeadline(client.query("select 1"));
+    discard = false;
     return Response.json({ ok: true });
   } catch (err) {
     // Log the cause but keep the response minimal: the platform only needs to
@@ -38,6 +40,6 @@ export async function GET() {
   } finally {
     // A timed-out query may still be in flight on the server. Discard this
     // client rather than returning a possibly-stalled session to the pool.
-    client?.release(true);
+    client?.release(discard);
   }
 }
