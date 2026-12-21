@@ -1,13 +1,16 @@
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   date,
+  foreignKey,
   index,
   integer,
   pgEnum,
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -113,7 +116,11 @@ export const beneficiaries = pgTable(
     contact: text("contact"),
     isMinor: boolean("is_minor").notNull().default(false),
   },
-  (t) => [index("beneficiaries_will_idx").on(t.willId)],
+  (t) => [
+    index("beneficiaries_will_idx").on(t.willId),
+    // Target for bequests' composite FK, so a bequest can only name a beneficiary of its own will.
+    unique("beneficiaries_id_will_unique").on(t.id, t.willId),
+  ],
 );
 
 export const assets = pgTable(
@@ -129,7 +136,10 @@ export const assets = pgTable(
     reference: text("reference"),
     valueKes: integer("value_kes"),
   },
-  (t) => [index("assets_will_idx").on(t.willId)],
+  (t) => [
+    index("assets_will_idx").on(t.willId),
+    check("assets_value_kes_nonnegative", sql`${t.valueKes} IS NULL OR ${t.valueKes} >= 0`),
+  ],
 );
 
 export const bequests = pgTable(
@@ -142,16 +152,40 @@ export const bequests = pgTable(
     kind: bequestKindEnum("kind").notNull(),
     // Specific bequest: one asset to one beneficiary.
     assetId: uuid("asset_id").references(() => assets.id, { onDelete: "set null" }),
-    beneficiaryId: uuid("beneficiary_id")
-      .notNull()
-      .references(() => beneficiaries.id, { onDelete: "restrict" }),
+    beneficiaryId: uuid("beneficiary_id").notNull(),
     // Residuary bequests use a share-of-residue in basis points (10000 == whole residue).
     sharePercentageBps: integer("share_percentage_bps"),
     pecuniaryAmountKes: integer("pecuniary_amount_kes"),
     conditions: text("conditions").notNull().default(""),
     sortOrder: integer("sort_order").notNull().default(0),
   },
-  (t) => [index("bequests_will_idx").on(t.willId)],
+  (t) => [
+    index("bequests_will_idx").on(t.willId),
+    // Composite FK pins the beneficiary to the bequest's own will. A single-column FK let a
+    // bequest name another testator's beneficiary (leaking their details into this will) and,
+    // via RESTRICT, stop that testator from deleting their beneficiary, will or account.
+    foreignKey({
+      name: "bequests_beneficiary_same_will_fk",
+      columns: [t.beneficiaryId, t.willId],
+      foreignColumns: [beneficiaries.id, beneficiaries.willId],
+    }).onDelete("restrict"),
+    check(
+      "bequests_share_bps_range",
+      sql`${t.sharePercentageBps} IS NULL OR ${t.sharePercentageBps} BETWEEN 1 AND 10000`,
+    ),
+    check(
+      "bequests_pecuniary_amount_positive",
+      sql`${t.pecuniaryAmountKes} IS NULL OR ${t.pecuniaryAmountKes} > 0`,
+    ),
+    check(
+      "bequests_residuary_has_share",
+      sql`${t.kind} <> 'residuary' OR ${t.sharePercentageBps} IS NOT NULL`,
+    ),
+    check(
+      "bequests_pecuniary_has_amount",
+      sql`${t.kind} <> 'pecuniary' OR ${t.pecuniaryAmountKes} IS NOT NULL`,
+    ),
+  ],
 );
 
 export const executors = pgTable(

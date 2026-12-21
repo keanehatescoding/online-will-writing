@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { getTableColumns } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
@@ -178,5 +180,71 @@ describe("unique constraints encode domain invariants", () => {
           chunk.table?.[Symbol.for("drizzle:Name")] === "users",
       ),
     ).toBe(true);
+  });
+});
+describe("bequest integrity", () => {
+  it("a bequest's beneficiary must belong to the same will", () => {
+    const fks = getTableConfig(bequests).foreignKeys.map((fk) => fk.reference());
+    const toBeneficiaries = fks.filter((ref) => ref.foreignTable === beneficiaries);
+    // A single-column FK on beneficiary_id alone would let a bequest name
+    // another testator's beneficiary.
+    expect(toBeneficiaries).toHaveLength(1);
+    expect(toBeneficiaries[0].columns.map((c) => c.name)).toEqual([
+      "beneficiary_id",
+      "will_id",
+    ]);
+    expect(toBeneficiaries[0].foreignColumns.map((c) => c.name)).toEqual([
+      "id",
+      "will_id",
+    ]);
+    expect(getTableConfig(bequests).columns.find((c) => c.name === "beneficiary_id")?.notNull).toBe(true);
+  });
+
+  it("beneficiaries expose (id, will_id) as a unique key for that FK", () => {
+    const uniques = getTableConfig(beneficiaries).uniqueConstraints.map((u) =>
+      u.columns.map((c) => c.name),
+    );
+    expect(uniques).toContainEqual(["id", "will_id"]);
+  });
+
+  function checks(table: Parameters<typeof getTableConfig>[0]) {
+    return Object.fromEntries(
+      getTableConfig(table).checks.map((c) => [c.name, sqlText(c.value)]),
+    );
+  }
+
+  it("constrains bequest amounts and kind-specific fields", () => {
+    const c = checks(bequests);
+    expect(c.bequests_share_bps_range).toContain("BETWEEN 1 AND 10000");
+    expect(c.bequests_pecuniary_amount_positive).toContain("> 0");
+    expect(c.bequests_residuary_has_share).toContain("'residuary'");
+    expect(c.bequests_pecuniary_has_amount).toContain("'pecuniary'");
+  });
+
+  it("rejects negative asset values", () => {
+    expect(checks(assets).assets_value_kes_nonnegative).toContain(">= 0");
+  });
+});
+
+describe("migrations", () => {
+  const dir = join(__dirname, "..", "drizzle");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+
+  // drizzle-kit emits ADD FOREIGN KEY before ADD UNIQUE, which Postgres rejects
+  // when the FK targets that unique key. Each migration must be reordered by hand.
+  it.each(files)("%s creates unique keys before FKs that reference them", (file) => {
+    const statements = readFileSync(join(dir, file), "utf8")
+      .split("--> statement-breakpoint")
+      .map((s) => s.trim());
+    statements.forEach((stmt, i) => {
+      const fk = /REFERENCES "public"\."(\w+)"\(([^)]*)\)/.exec(stmt);
+      if (!fk) return;
+      const [, table, cols] = fk;
+      const definedAt = statements.findIndex((s) =>
+        s.startsWith(`ALTER TABLE "${table}" ADD CONSTRAINT`) &&
+        s.includes(`UNIQUE(${cols})`),
+      );
+      if (definedAt !== -1) expect(definedAt).toBeLessThan(i);
+    });
   });
 });
