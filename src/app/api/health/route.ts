@@ -30,6 +30,9 @@ export async function GET() {
     // error path in case a timed-out query is still in flight on the server.
     await withDeadline(client.query("SET statement_timeout = 5000"));
     await withDeadline(client.query("select 1"));
+    // The session is returned to the shared pool on success; clear the probe's
+    // statement_timeout so it doesn't leak into application queries.
+    await withDeadline(client.query("RESET statement_timeout"));
     discard = false;
     return Response.json({ ok: true });
   } catch (err) {
