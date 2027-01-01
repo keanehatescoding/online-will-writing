@@ -27,15 +27,35 @@ describe("GET /api/health", () => {
     await expect(res.json()).resolves.toEqual({ ok: true });
   });
 
-  it("returns the client to the pool on success", async () => {
+  it("clears the probe timeout before returning the client to the pool", async () => {
     await GET();
 
+    expect(query.mock.calls.map((call) => call[0])).toEqual([
+      "SET statement_timeout = 5000",
+      "select 1",
+      "RESET statement_timeout",
+    ]);
     expect(release).toHaveBeenCalledWith(false);
   });
 
   it("discards the client and returns 503 when the probe fails", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     query.mockRejectedValueOnce(new Error("db down"));
+
+    const res = await GET();
+
+    expect(res.status).toBe(503);
+    await expect(res.json()).resolves.toEqual({ ok: false });
+    expect(release).toHaveBeenCalledWith(true);
+    expect(consoleError).toHaveBeenCalled();
+  });
+
+  it("discards the client when clearing the probe timeout fails", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    query
+      .mockResolvedValueOnce({ rows: [] }) // SET statement_timeout
+      .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] }) // select 1
+      .mockRejectedValueOnce(new Error("reset failed")); // RESET
 
     const res = await GET();
 
