@@ -215,16 +215,48 @@ describe("bequest integrity", () => {
 
   it("constrains bequest amounts and kind-specific fields", () => {
     const c = checks(bequests);
-    expect(c.bequests_share_bps_range).toContain("BETWEEN 1 AND 10000");
-    expect(c.bequests_pecuniary_amount_positive).toContain("> 0");
-    expect(c.bequests_residuary_has_share).toContain("'residuary'");
-    expect(c.bequests_pecuniary_has_amount).toContain("'pecuniary'");
+    expect(c.bequests_share_bps_range).toBe(
+      "bequests.share_percentage_bps IS NULL OR bequests.share_percentage_bps BETWEEN 1 AND 10000",
+    );
+    expect(c.bequests_pecuniary_amount_positive).toBe(
+      "bequests.pecuniary_amount_kes IS NULL OR bequests.pecuniary_amount_kes > 0",
+    );
+    expect(c.bequests_residuary_has_share).toBe(
+      "bequests.kind <> 'residuary' OR bequests.share_percentage_bps IS NOT NULL",
+    );
+    expect(c.bequests_pecuniary_has_amount).toBe(
+      "bequests.kind <> 'pecuniary' OR bequests.pecuniary_amount_kes IS NOT NULL",
+    );
   });
 
   it("rejects negative asset values", () => {
-    expect(checks(assets).assets_value_kes_nonnegative).toContain(">= 0");
+    expect(checks(assets).assets_value_kes_nonnegative).toBe(
+      "assets.value_kes IS NULL OR assets.value_kes >= 0",
+    );
   });
 });
+
+// Matches a UNIQUE constraint (ALTER TABLE or inline in CREATE TABLE) or a full
+// unique index on exactly these columns, in any order and with any spacing.
+function definesUniqueKey(stmt: string, table: string, cols: string): boolean {
+  const columnSet = (list: string) =>
+    list.split(",").map((c) => c.trim().replaceAll('"', "")).sort().join();
+  const index = new RegExp(
+    `^CREATE\\s+UNIQUE\\s+INDEX\\b[^(]*?\\sON\\s+(?:"public"\\.)?"${table}"(?:\\s+USING\\s+\\w+)?\\s*\\(([^()]*)\\)\\s*;?$`,
+    "i",
+  ).exec(stmt);
+  if (index) return columnSet(index[1]) === columnSet(cols);
+  const onTable = new RegExp(
+    `^(?:ALTER|CREATE)\\s+TABLE\\s+(?:"public"\\.)?"${table}"`,
+    "i",
+  ).test(stmt);
+  return (
+    onTable &&
+    [...stmt.matchAll(/\bUNIQUE\s*\(([^()]*)\)/gi)].some(
+      (m) => columnSet(m[1]) === columnSet(cols),
+    )
+  );
+}
 
 describe("migrations", () => {
   const dir = join(__dirname, "..", "drizzle");
@@ -240,10 +272,7 @@ describe("migrations", () => {
       const fk = /REFERENCES "public"\."(\w+)"\(([^)]*)\)/.exec(stmt);
       if (!fk) return;
       const [, table, cols] = fk;
-      const definedAt = statements.findIndex((s) =>
-        s.startsWith(`ALTER TABLE "${table}" ADD CONSTRAINT`) &&
-        s.includes(`UNIQUE(${cols})`),
-      );
+      const definedAt = statements.findIndex((s) => definesUniqueKey(s, table, cols));
       if (definedAt !== -1) expect(definedAt).toBeLessThan(i);
     });
   });
